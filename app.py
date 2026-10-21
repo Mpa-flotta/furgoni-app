@@ -16,6 +16,9 @@ import cloudinary
 import cloudinary.uploader
 import psycopg
 from PIL import Image, ImageOps
+from pillow_heif import register_heif_opener
+
+register_heif_opener()
 from psycopg.rows import dict_row
 from flask import (
     Flask,
