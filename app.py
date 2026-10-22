@@ -88,8 +88,8 @@ PHOTO_LABELS = {
     "return_inside": "Riconsegna - Interno",
 }
 
-MAX_IMAGE_SIZE = (1600, 1600)
-JPEG_QUALITY = 72
+MAX_IMAGE_SIZE = (1280, 1280)
+JPEG_QUALITY = 70
 
 
 # =========================
