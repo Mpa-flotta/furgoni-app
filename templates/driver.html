@@ -157,4 +157,80 @@
     {% endif %}
 </div>
 
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+    const MAX_SIZE = 1280;
+    const QUALITY = 0.70;
+
+    const photoInputs = document.querySelectorAll(
+        'input[type="file"][accept="image/*"]'
+    );
+
+    photoInputs.forEach(function (input) {
+        input.addEventListener("change", async function () {
+            const originalFile = input.files[0];
+            if (!originalFile) return;
+
+            // Mostra che la foto è in elaborazione
+            const status = document.createElement("div");
+            status.style.cssText =
+                "font-size:13px;color:#2563eb;margin-bottom:10px";
+            status.textContent = "Ottimizzazione fotografia...";
+            input.insertAdjacentElement("afterend", status);
+
+            try {
+                const bitmap = await createImageBitmap(originalFile);
+
+                const scale = Math.min(
+                    1,
+                    MAX_SIZE / Math.max(bitmap.width, bitmap.height)
+                );
+
+                const canvas = document.createElement("canvas");
+                canvas.width = Math.round(bitmap.width * scale);
+                canvas.height = Math.round(bitmap.height * scale);
+
+                const ctx = canvas.getContext("2d");
+                ctx.drawImage(
+                    bitmap,
+                    0,
+                    0,
+                    canvas.width,
+                    canvas.height
+                );
+
+                const blob = await new Promise(function (resolve) {
+                    canvas.toBlob(resolve, "image/jpeg", QUALITY);
+                });
+
+                if (!blob) throw new Error("Compressione non riuscita");
+
+                const compressedFile = new File(
+                    [blob],
+                    "foto.jpg",
+                    { type: "image/jpeg" }
+                );
+
+                const dt = new DataTransfer();
+                dt.items.add(compressedFile);
+                input.files = dt.files;
+
+                status.textContent = "✓ Foto pronta per il caricamento";
+                status.style.color = "#16a34a";
+
+                if (typeof bitmap.close === "function") {
+                    bitmap.close();
+                }
+
+            } catch (error) {
+                console.error("Compressione foto:", error);
+                status.textContent =
+                    "Foto originale mantenuta";
+                status.style.color = "#b45309";
+            }
+        });
+    });
+});
+</script>
+
 {% endblock %}
