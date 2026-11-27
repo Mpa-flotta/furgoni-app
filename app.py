@@ -847,23 +847,54 @@ def create_driver():
 @admin_required
 def edit_driver(driver_id):
     full_name = request.form.get("full_name", "").strip()
+    excel_ref = request.form.get("excel_ref")
     appalto_id = current_appalto_id()
 
     if not full_name:
         flash("Il nome è obbligatorio.", "error")
         return redirect(url_for("dashboard"))
 
+    if excel_ref is not None:
+        excel_ref = excel_ref.strip().upper() or None
+
     db = get_db()
 
     with db.cursor() as cur:
-        cur.execute(
-            """
-            UPDATE drivers
-            SET full_name = %s
-            WHERE id = %s AND appalto_id = %s
-            """,
-            (full_name, driver_id, appalto_id),
-        )
+        if excel_ref:
+            cur.execute(
+                """
+                SELECT id FROM drivers
+                WHERE appalto_id = %s
+                AND UPPER(TRIM(excel_ref)) = %s
+                AND id <> %s
+                """,
+                (appalto_id, excel_ref, driver_id),
+            )
+
+            if cur.fetchone():
+                flash("Riferimento Excel già utilizzato da un altro autista.", "error")
+                return redirect(url_for("dashboard"))
+
+        if "excel_ref" in request.form:
+            cur.execute(
+                """
+                UPDATE drivers
+                SET full_name = %s,
+                    excel_ref = %s
+                WHERE id = %s AND appalto_id = %s
+                """,
+                (full_name, excel_ref, driver_id, appalto_id),
+            )
+        else:
+            cur.execute(
+                """
+                UPDATE drivers
+                SET full_name = %s
+                WHERE id = %s AND appalto_id = %s
+                """,
+                (full_name, driver_id, appalto_id),
+            )
+
         updated = cur.rowcount
 
     db.commit()
