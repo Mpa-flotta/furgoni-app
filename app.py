@@ -838,6 +838,38 @@ def create_driver():
     flash("Autista creato correttamente.", "success")
     return redirect(url_for("dashboard"))
 
+@app.post("/drivers/<int:driver_id>/edit")
+@admin_required
+def edit_driver(driver_id):
+    full_name = request.form.get("full_name", "").strip()
+    appalto_id = current_appalto_id()
+
+    if not full_name:
+        flash("Il nome è obbligatorio.", "error")
+        return redirect(url_for("dashboard"))
+
+    db = get_db()
+
+    with db.cursor() as cur:
+        cur.execute(
+            """
+            UPDATE drivers
+            SET full_name = %s
+            WHERE id = %s AND appalto_id = %s
+            """,
+            (full_name, driver_id, appalto_id),
+        )
+        updated = cur.rowcount
+
+    db.commit()
+
+    if updated:
+        flash("Autista modificato correttamente.", "success")
+    else:
+        flash("Autista non trovato.", "error")
+
+    return redirect(url_for("dashboard"))
+
 
 @app.post("/drivers/delete/<int:driver_id>")
 @admin_required
