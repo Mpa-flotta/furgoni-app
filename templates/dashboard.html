@@ -76,6 +76,11 @@
                name="full_name"
                value="{{ d.full_name }}"
                required>
+        <label>Riferimento Excel</label>
+   <input type="text"
+       name="excel_ref"
+       value="{{ d.excel_ref or '' }}"
+       placeholder="Cognome presente in Excel">
         <button type="submit">Salva modifica</button>
     </form>
 </td>
