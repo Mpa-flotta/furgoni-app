@@ -359,6 +359,11 @@ def init_db() -> None:
             """)
 
             cur.execute("""
+              ALTER TABLE drivers
+              ADD COLUMN IF NOT EXISTS excel_ref TEXT;
+           """)
+
+            cur.execute("""
                 CREATE TABLE IF NOT EXISTS vans (
                     id SERIAL PRIMARY KEY,
                     plate TEXT NOT NULL,
