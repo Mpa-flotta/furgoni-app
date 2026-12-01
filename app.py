@@ -1182,7 +1182,34 @@ def edit_daily_assignment(assignment_id):
         flash("Modifica non riuscita.", "error")
         return redirect(url_for("dashboard"))
         
+@app.post("/drivers/create")
+@admin_required
+def create_driver():
+    full_name = request.form.get("full_name", "").strip()
+    phone = request.form.get("phone", "").strip()
+    email = request.form.get("email", "").strip()
+    pin = request.form.get("pin", "").strip()
+    appalto_id = current_appalto_id()
 
+    if not full_name or not pin:
+        flash("Nome e PIN sono obbligatori.", "error")
+        return redirect(url_for("dashboard"))
+
+    db = get_db()
+    with db.cursor() as cur:
+        cur.execute(
+            """
+            INSERT INTO drivers (full_name, phone, email, pin, appalto_id)
+            VALUES (%s, %s, %s, %s, %s)
+            """,
+            (full_name, phone, email, pin, appalto_id),
+        )
+
+    db.commit()
+
+    flash("Autista creato correttamente.", "success")
+    return redirect(url_for("dashboard"))
+    
 @app.post("/drivers/<int:driver_id>/edit")
 @admin_required
 def edit_driver(driver_id):
