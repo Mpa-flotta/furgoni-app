@@ -183,6 +183,86 @@
         Verrà letto esclusivamente il foglio ASSEGNAZIONE_GIORNO.
     </p>
 </div>
+<div class="card">
+    <h2>📋 Elenco assegnazioni giornaliere</h2>
+
+    <form method="get">
+        <label>Data assegnazioni</label>
+        <input type="date"
+               name="filter_date"
+               value="{{ filter_date_raw }}"
+               required>
+
+        <input type="hidden"
+               name="sort"
+               value="{{ sort_mode }}">
+
+        <button type="submit">Visualizza assegnazioni</button>
+    </form>
+
+    <p>
+        <strong>Totale assegnazioni:</strong>
+        {{ daily_assignment_count }}
+    </p>
+
+    {% if daily_assignments %}
+
+        <details>
+            <summary style="cursor:pointer; font-weight:bold;">
+                Visualizza elenco autisti e furgoni
+                ({{ daily_assignment_count }})
+            </summary>
+
+            <input type="text"
+                   id="dailySearch"
+                   placeholder="Cerca autista o targa..."
+                   oninput="filterDailyAssignments()"
+                   style="margin-top:15px;">
+
+            <div style="overflow-x:auto;">
+                <table id="dailyAssignmentsTable">
+                    <thead>
+                        <tr>
+                            <th>Autista</th>
+                            <th>Riferimento Excel</th>
+                            <th>Targa</th>
+                            <th>Modello</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for a in daily_assignments %}
+                        <tr>
+                            <td>{{ a.driver_name }}</td>
+                            <td>{{ a.excel_ref or '-' }}</td>
+                            <td><strong>{{ a.plate }}</strong></td>
+                            <td>{{ a.model }}</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </details>
+
+    {% else %}
+        <p>Nessuna assegnazione presente per questa data.</p>
+    {% endif %}
+</div>
+
+<script>
+function filterDailyAssignments() {
+    const search = document.getElementById("dailySearch")
+        .value.toLowerCase();
+
+    const rows = document.querySelectorAll(
+        "#dailyAssignmentsTable tbody tr"
+    );
+
+    rows.forEach(function(row) {
+        row.style.display = row.textContent
+            .toLowerCase().includes(search) ? "" : "none";
+    });
+}
+</script>
 
 <h2>📅 Registro giornaliero prese in carico</h2>
 
