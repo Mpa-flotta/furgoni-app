@@ -227,6 +227,7 @@
                             <th>Riferimento Excel</th>
                             <th>Targa</th>
                             <th>Modello</th>
+                            <th>Modifica furgone</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -236,6 +237,20 @@
                             <td>{{ a.excel_ref or '-' }}</td>
                             <td><strong>{{ a.plate }}</strong></td>
                             <td>{{ a.model }}</td>
+                            <td>
+    <form method="post"
+          action="{{ url_for('edit_daily_assignment', assignment_id=a.id) }}">
+        <select name="van_id" required>
+            {% for v in vans %}
+                <option value="{{ v.id }}"
+                    {% if v.id == a.van_id %}selected{% endif %}>
+                    {{ v.plate }} - {{ v.model }}
+                </option>
+            {% endfor %}
+        </select>
+        <button type="submit">Salva modifica</button>
+    </form>
+</td>
                         </tr>
                         {% endfor %}
                     </tbody>
