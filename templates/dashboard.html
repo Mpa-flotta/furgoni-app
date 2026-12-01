@@ -157,6 +157,32 @@
 </div>
 
 <hr>
+<div class="card">
+    <h2>📅 Assegnazione giornaliera furgoni</h2>
+
+    <p>Carica il file Excel delle assegnazioni giornaliere.</p>
+
+    <form method="post"
+          action="{{ url_for('import_daily_assignments') }}"
+          enctype="multipart/form-data">
+
+        <label>Seleziona file Excel</label>
+
+        <input type="file"
+               name="excel_file"
+               accept=".xlsx,.xlsm"
+               required>
+
+        <button type="submit">
+            📥 Carica file Excel
+        </button>
+
+    </form>
+
+    <p class="muted">
+        Verrà letto esclusivamente il foglio ASSEGNAZIONE_GIORNO.
+    </p>
+</div>
 
 <h2>📅 Registro giornaliero prese in carico</h2>
 
