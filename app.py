@@ -7,6 +7,7 @@ import urllib.request
 from datetime import datetime
 from functools import wraps
 from pathlib import Path
+from openpyxl import load_workbook
 from typing import Any
 from zoneinfo import ZoneInfo
 from supabase import create_client
@@ -814,6 +815,125 @@ def manage_admin():
         appalti=appalti,
         appalto_nome=current_appalto_nome(),
     )
+
+
+@app.post("/assignments/import-excel")
+@admin_required
+def import_daily_assignments():
+    excel_file = request.files.get("excel_file")
+    appalto_id = current_appalto_id()
+
+    if not excel_file or not excel_file.filename:
+        flash("Seleziona un file Excel.", "error")
+        return redirect(url_for("dashboard"))
+
+    if not excel_file.filename.lower().endswith((".xlsx", ".xlsm")):
+        flash("Formato Excel non valido.", "error")
+        return redirect(url_for("dashboard"))
+
+    try:
+        workbook = load_workbook(
+            excel_file.stream,
+            data_only=True,
+            read_only=True,
+        )
+
+        try:
+            if "ASSEGNAZIONE_GIORNO" not in workbook.sheetnames:
+                flash("Foglio ASSEGNAZIONE_GIORNO non trovato.", "error")
+                return redirect(url_for("dashboard"))
+
+            sheet = workbook["ASSEGNAZIONE_GIORNO"]
+            sheet.reset_dimensions()
+            assignment_date = sheet["A1"].value
+
+            if not isinstance(assignment_date, datetime):
+                flash("Data Excel non valida.", "error")
+                return redirect(url_for("dashboard"))
+
+            rows = []
+
+            for row in sheet.iter_rows(
+                min_row=3,
+                max_col=4,
+                values_only=True,
+            ):
+                plate, model, status, driver_ref = row
+
+                plate = str(plate or "").strip().upper()
+                status = str(status or "").strip().upper()
+                driver_ref = str(driver_ref or "").strip().upper()
+
+                if plate in ("", "0"):
+                    continue
+
+                if driver_ref in ("", "0"):
+                    continue
+
+                if status != "OPERATIONAL":
+                    continue
+
+                rows.append((plate, driver_ref))
+
+        finally:
+            workbook.close()
+
+    except Exception:
+        flash("Impossibile leggere il file Excel.", "error")
+        return redirect(url_for("dashboard"))
+
+    db = get_db()
+    recognized = 0
+    errors = []
+
+    with db.cursor() as cur:
+        for plate, driver_ref in rows:
+            cur.execute(
+                """
+                SELECT id FROM drivers
+                WHERE appalto_id = %s
+                AND UPPER(TRIM(excel_ref)) = %s
+                """,
+                (appalto_id, driver_ref),
+            )
+
+            matched_drivers = cur.fetchall()
+
+            cur.execute(
+                """
+                SELECT id FROM vans
+                WHERE appalto_id = %s
+                AND UPPER(TRIM(plate)) = %s
+                """,
+                (appalto_id, plate),
+            )
+
+            matched_vans = cur.fetchall()
+
+            if len(matched_drivers) != 1:
+                errors.append(
+                    f"Autista non riconosciuto o ambiguo: {driver_ref}"
+                )
+
+            if len(matched_vans) != 1:
+                errors.append(
+                    f"Targa non riconosciuta o ambigua: {plate}"
+                )
+
+            if len(matched_drivers) == 1 and len(matched_vans) == 1:
+                recognized += 1
+
+    flash(
+        f"Data: {assignment_date.strftime('%d/%m/%Y')} - "
+        f"Assegnazioni lette: {len(rows)} - "
+        f"Riconosciute: {recognized}",
+        "success",
+    )
+
+    for error in errors:
+        flash(error, "error")
+
+    return redirect(url_for("dashboard"))
 
 
 @app.post("/drivers/create")
