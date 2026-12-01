@@ -675,9 +675,16 @@ def dashboard():
     sort_mode = request.args.get("sort", "date")
     filter_date_raw = request.args.get("filter_date", "").strip()
 
-    # Se non è stata scelta una data, usa oggi
     if not filter_date_raw:
         filter_date_raw = now_dt().strftime("%Y-%m-%d")
+
+    try:
+        selected_date = datetime.strptime(
+            filter_date_raw, "%Y-%m-%d"
+        ).date()
+    except ValueError:
+        selected_date = now_dt().date()
+        filter_date_raw = selected_date.isoformat()
 
     data = fetch_dashboard_data(filter_date_raw)
 
@@ -688,6 +695,43 @@ def dashboard():
                 key=lambda x: x["driver_name"].split()[-1].lower()
             )
 
+    db = get_db()
+    appalto_id = current_appalto_id()
+
+    with db.cursor() as cur:
+        cur.execute(
+            """
+            SELECT
+                dva.id,
+                dva.assignment_date,
+                dva.driver_id,
+                dva.van_id,
+                d.full_name AS driver_name,
+                d.excel_ref,
+                v.plate,
+                v.model,
+                v.status AS van_status
+            FROM daily_van_assignments dva
+            JOIN drivers d ON d.id = dva.driver_id
+            JOIN vans v ON v.id = dva.van_id
+            WHERE dva.appalto_id = %s
+              AND dva.assignment_date = %s
+              AND d.appalto_id = %s
+              AND v.appalto_id = %s
+            ORDER BY d.full_name
+            """,
+            (
+                appalto_id,
+                selected_date,
+                appalto_id,
+                appalto_id,
+            ),
+        )
+
+        daily_assignments = cur.fetchall()
+
+    data["daily_assignments"] = daily_assignments
+    data["daily_assignment_count"] = len(daily_assignments)
     data["sort_mode"] = sort_mode
     data["filter_date_raw"] = filter_date_raw
 
