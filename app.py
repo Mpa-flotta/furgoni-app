@@ -1,4 +1,4 @@
-from __future__ import annotations
+ffrom __future__ import annotations
 
 import io
 import os
@@ -1427,85 +1427,19 @@ def driver_select():
                     available_vans=[],
                 )
 
-            release_stale_vans(driver["appalto_id"])
+            appalto_id = driver["appalto_id"]
+            today = now_dt().date()
 
-            if action == "select_van":
-                van_id = request.form.get("van_id")
-
-                if van_id:
-                    cur.execute(
-                        """
-                        SELECT *
-                        FROM vans
-                        WHERE id = %s
-                          AND appalto_id = %s
-                        """,
-                        (van_id, driver["appalto_id"]),
-                    )
-
-                    van = cur.fetchone()
-
-                    if not van or van["status"] != "Disponibile":
-                        flash("Furgone non disponibile.", "error")
-
-                    else:
-                        token = secrets.token_urlsafe(16)
-
-                        cur.execute(
-                            """
-                            INSERT INTO assignments (
-                                driver_id,
-                                van_id,
-                                token,
-                                created_at,
-                                status,
-                                appalto_id
-                            )
-                            VALUES (%s, %s, %s, %s, %s, %s)
-                            RETURNING token
-                            """,
-                            (
-                                driver["id"],
-                                van_id,
-                                token,
-                                now_iso(),
-                                "Assegnato",
-                                driver["appalto_id"],
-                            ),
-                        )
-
-                        new_assignment = cur.fetchone()
-
-                        cur.execute(
-                            """
-                            UPDATE vans
-                            SET status = 'Assegnato'
-                            WHERE id = %s
-                            """,
-                            (van_id,),
-                        )
-
-                        db.commit()
-
-                        return redirect(
-                            url_for(
-                                "driver_portal",
-                                token=new_assignment["token"],
-                            )
-                        )
+            release_stale_vans(appalto_id)
 
             cur.execute(
                 """
-                SELECT *
-                FROM vans
-                WHERE status = 'Disponibile'
-                  AND appalto_id = %s
-                ORDER BY plate
+                SELECT id FROM drivers
+                WHERE id = %s
+                FOR UPDATE
                 """,
-                (driver["appalto_id"],),
+                (driver["id"],),
             )
-
-            available_vans = cur.fetchall()
 
             cur.execute(
                 """
@@ -1519,13 +1453,192 @@ def driver_select():
                 JOIN vans v ON v.id = a.van_id
                 WHERE a.driver_id = %s
                   AND a.appalto_id = %s
-                  AND a.status != 'Riconsegnato'
+                  AND a.status NOT IN (
+                      'Riconsegnato',
+                      'Scaduto non riconsegnato'
+                  )
                 ORDER BY a.id DESC
                 """,
-                (driver["id"], driver["appalto_id"]),
+                (driver["id"], appalto_id),
             )
 
             assignments = cur.fetchall()
+
+            cur.execute(
+                """
+                SELECT van_id
+                FROM daily_van_assignments
+                WHERE driver_id = %s
+                  AND appalto_id = %s
+                  AND assignment_date = %s
+                FOR UPDATE
+                """,
+                (driver["id"], appalto_id, today),
+            )
+
+            daily_assignment = cur.fetchone()
+
+            if assignments:
+                available_vans = []
+
+            elif daily_assignment:
+                cur.execute(
+                    """
+                    SELECT *
+                    FROM vans
+                    WHERE id = %s
+                      AND appalto_id = %s
+                      AND status = 'Disponibile'
+                    """,
+                    (
+                        daily_assignment["van_id"],
+                        appalto_id,
+                    ),
+                )
+
+                available_vans = cur.fetchall()
+
+                if not available_vans:
+                    flash(
+                        "Il furgone assegnato non e disponibile. "
+                        "Contatta il responsabile.",
+                        "error",
+                    )
+
+            else:
+                cur.execute(
+                    """
+                    SELECT v.*
+                    FROM vans v
+                    WHERE v.status = 'Disponibile'
+                      AND v.appalto_id = %s
+                      AND NOT EXISTS (
+                          SELECT 1
+                          FROM daily_van_assignments dva
+                          WHERE dva.van_id = v.id
+                            AND dva.appalto_id = %s
+                            AND dva.assignment_date = %s
+                      )
+                    ORDER BY v.plate
+                    """,
+                    (appalto_id, appalto_id, today),
+                )
+
+                available_vans = cur.fetchall()
+
+            if action == "select_van":
+                van_id = request.form.get(
+                    "van_id",
+                    type=int,
+                )
+
+                allowed_ids = [
+                    v["id"] for v in available_vans
+                ]
+
+                if assignments:
+                    flash(
+                        "Hai gia una presa in carico attiva.",
+                        "error",
+                    )
+
+                elif van_id not in allowed_ids:
+                    flash(
+                        "Furgone non autorizzato o non disponibile.",
+                        "error",
+                    )
+
+                else:
+                    cur.execute(
+                        """
+                        SELECT *
+                        FROM vans
+                        WHERE id = %s
+                          AND appalto_id = %s
+                        FOR UPDATE
+                        """,
+                        (van_id, appalto_id),
+                    )
+
+                    van = cur.fetchone()
+
+                    if not van or van["status"] != "Disponibile":
+                        flash(
+                            "Furgone non disponibile.",
+                            "error",
+                        )
+
+                    else:
+                        cur.execute(
+                            """
+                            SELECT id
+                            FROM daily_van_assignments
+                            WHERE van_id = %s
+                              AND appalto_id = %s
+                              AND assignment_date = %s
+                              AND driver_id != %s
+                            """,
+                            (
+                                van_id,
+                                appalto_id,
+                                today,
+                                driver["id"],
+                            ),
+                        )
+
+                        if cur.fetchone():
+                            flash(
+                                "Furgone riservato a un altro autista.",
+                                "error",
+                            )
+
+                        else:
+                            token = secrets.token_urlsafe(16)
+
+                            cur.execute(
+                                """
+                                INSERT INTO assignments (
+                                    driver_id,
+                                    van_id,
+                                    token,
+                                    created_at,
+                                    status,
+                                    appalto_id
+                                )
+                                VALUES (%s, %s, %s, %s, %s, %s)
+                                RETURNING token
+                                """,
+                                (
+                                    driver["id"],
+                                    van_id,
+                                    token,
+                                    now_iso(),
+                                    "Assegnato",
+                                    appalto_id,
+                                ),
+                            )
+
+                            new_assignment = cur.fetchone()
+
+                            cur.execute(
+                                """
+                                UPDATE vans
+                                SET status = 'Assegnato'
+                                WHERE id = %s
+                                """,
+                                (van_id,),
+                            )
+
+                            db.commit()
+
+                            return redirect(
+                                url_for(
+                                    "driver_portal",
+                                    token=new_assignment["token"],
+                                )
+                            )
+
+        db.commit()
 
     return render_template(
         "driver_select.html",
