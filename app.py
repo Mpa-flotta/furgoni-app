@@ -816,7 +816,6 @@ def manage_admin():
         appalto_nome=current_appalto_nome(),
     )
 
-
 @app.post("/assignments/import-excel")
 @admin_required
 def import_daily_assignments():
@@ -851,6 +850,7 @@ def import_daily_assignments():
                 flash("Data Excel non valida.", "error")
                 return redirect(url_for("dashboard"))
 
+            assignment_date = assignment_date.date()
             rows = []
 
             for row in sheet.iter_rows(
@@ -882,9 +882,15 @@ def import_daily_assignments():
         flash("Impossibile leggere il file Excel.", "error")
         return redirect(url_for("dashboard"))
 
+    if not rows:
+        flash("Nessuna assegnazione valida nel file.", "error")
+        return redirect(url_for("dashboard"))
+
     db = get_db()
-    recognized = 0
     errors = []
+    valid_assignments = []
+    used_drivers = set()
+    used_vans = set()
 
     with db.cursor() as cur:
         for plate, driver_ref in rows:
@@ -920,18 +926,111 @@ def import_daily_assignments():
                     f"Targa non riconosciuta o ambigua: {plate}"
                 )
 
-            if len(matched_drivers) == 1 and len(matched_vans) == 1:
-                recognized += 1
+            if len(matched_drivers) != 1 or len(matched_vans) != 1:
+                continue
+
+            driver_id = matched_drivers[0]["id"]
+            van_id = matched_vans[0]["id"]
+
+            if driver_id in used_drivers:
+                errors.append(
+                    f"Autista duplicato: {driver_ref}"
+                )
+                continue
+
+            if van_id in used_vans:
+                errors.append(
+                    f"Furgone duplicato: {plate}"
+                )
+                continue
+
+            used_drivers.add(driver_id)
+            used_vans.add(van_id)
+
+            valid_assignments.append(
+                (assignment_date, driver_id, van_id, appalto_id)
+            )
+
+        if errors:
+            db.rollback()
+
+            flash(
+                "Importazione annullata. Nessuna assegnazione modificata.",
+                "error",
+            )
+
+            for error in errors:
+                flash(error, "error")
+
+            return redirect(url_for("dashboard"))
+
+        try:
+            cur.execute(
+                """
+                SELECT pg_advisory_xact_lock(
+                    %s, %s
+                )
+                """,
+                (appalto_id, assignment_date.toordinal()),
+            )
+
+            cur.execute(
+                """
+                SELECT COUNT(*) AS total
+                FROM daily_van_assignments
+                WHERE assignment_date = %s
+                AND appalto_id = %s
+                """,
+                (assignment_date, appalto_id),
+            )
+
+            existing_count = cur.fetchone()["total"]
+
+            if existing_count > 0:
+                db.rollback()
+
+                flash(
+                    "Esistono gia assegnazioni per questa data. "
+                    "Nessuna assegnazione sovrascritta.",
+                    "error",
+                )
+
+                return redirect(url_for("dashboard"))
+
+            cur.executemany(
+                """
+                INSERT INTO daily_van_assignments (
+                    assignment_date,
+                    driver_id,
+                    van_id,
+                    appalto_id
+                )
+                VALUES (%s, %s, %s, %s)
+                """,
+                valid_assignments,
+            )
+
+            db.commit()
+
+        except Exception:
+            db.rollback()
+
+            app.logger.exception(
+                "Errore importazione assegnazioni giornaliere"
+            )
+
+            flash(
+                "Errore durante il salvataggio. Importazione annullata.",
+                "error",
+            )
+
+            return redirect(url_for("dashboard"))
 
     flash(
         f"Data: {assignment_date.strftime('%d/%m/%Y')} - "
-        f"Assegnazioni lette: {len(rows)} - "
-        f"Riconosciute: {recognized}",
+        f"Assegnazioni salvate: {len(valid_assignments)}",
         "success",
     )
-
-    for error in errors:
-        flash(error, "error")
 
     return redirect(url_for("dashboard"))
 
