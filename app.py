@@ -1077,34 +1077,111 @@ def import_daily_assignments():
     )
 
     return redirect(url_for("dashboard"))
-
-
-@app.post("/drivers/create")
+    
+@app.post("/daily-assignments/<int:assignment_id>/edit")
 @admin_required
-def create_driver():
-    full_name = request.form.get("full_name", "").strip()
-    phone = request.form.get("phone", "").strip()
-    email = request.form.get("email", "").strip()
-    pin = request.form.get("pin", "").strip()
+def edit_daily_assignment(assignment_id):
     appalto_id = current_appalto_id()
+    van_id = request.form.get("van_id", type=int)
 
-    if not full_name or not pin:
-        flash("Nome e PIN sono obbligatori.", "error")
+    if not van_id:
+        flash("Seleziona un furgone.", "error")
         return redirect(url_for("dashboard"))
 
     db = get_db()
-    with db.cursor() as cur:
-        cur.execute(
-            """
-            INSERT INTO drivers (full_name, phone, email, pin, appalto_id)
-            VALUES (%s, %s, %s, %s, %s)
-            """,
-            (full_name, phone, email, pin, appalto_id),
-        )
-    db.commit()
 
-    flash("Autista creato correttamente.", "success")
-    return redirect(url_for("dashboard"))
+    try:
+        with db.cursor() as cur:
+            cur.execute(
+                """
+                SELECT *
+                FROM daily_van_assignments
+                WHERE id = %s AND appalto_id = %s
+                FOR UPDATE
+                """,
+                (assignment_id, appalto_id),
+            )
+
+            assignment = cur.fetchone()
+
+            if not assignment:
+                flash("Assegnazione non trovata.", "error")
+                return redirect(url_for("dashboard"))
+
+            assignment_date = assignment["assignment_date"]
+
+            if assignment_date < now_dt().date():
+                flash("Non puoi modificare una giornata passata.", "error")
+                return redirect(url_for("dashboard"))
+
+            cur.execute(
+                """
+                SELECT id, status FROM vans
+                WHERE id = %s AND appalto_id = %s
+                FOR UPDATE
+                """,
+                (van_id, appalto_id),
+            )
+
+            van = cur.fetchone()
+
+            if not van:
+                flash("Furgone non valido.", "error")
+                return redirect(url_for("dashboard"))
+
+            if (
+                assignment_date == now_dt().date()
+                and van_id != assignment["van_id"]
+                and van["status"] != "Disponibile"
+            ):
+                flash("Furgone attualmente non disponibile.", "error")
+                return redirect(url_for(
+                    "dashboard",
+                    filter_date=assignment_date.isoformat(),
+                ))
+
+            cur.execute(
+                """
+                SELECT id FROM daily_van_assignments
+                WHERE assignment_date = %s
+                AND appalto_id = %s
+                AND van_id = %s
+                AND id != %s
+                """,
+                (assignment_date, appalto_id, van_id, assignment_id),
+            )
+
+            if cur.fetchone():
+                flash("Furgone gia assegnato a un altro autista.", "error")
+                return redirect(url_for(
+                    "dashboard",
+                    filter_date=assignment_date.isoformat(),
+                ))
+
+            cur.execute(
+                """
+                UPDATE daily_van_assignments
+                SET van_id = %s
+                WHERE id = %s AND appalto_id = %s
+                """,
+                (van_id, assignment_id, appalto_id),
+            )
+
+        db.commit()
+
+        flash("Assegnazione modificata correttamente.", "success")
+
+        return redirect(url_for(
+            "dashboard",
+            filter_date=assignment_date.isoformat(),
+        ))
+
+    except Exception:
+        db.rollback()
+        app.logger.exception("Errore modifica assegnazione")
+        flash("Modifica non riuscita.", "error")
+        return redirect(url_for("dashboard"))
+        
 
 @app.post("/drivers/<int:driver_id>/edit")
 @admin_required
