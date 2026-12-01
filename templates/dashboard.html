@@ -241,16 +241,17 @@
     <form method="post"
           action="{{ url_for('edit_daily_assignment', assignment_id=a.id) }}">
         <select name="van_id" required>
-            {% for v in vans %}
-                <option value="{{ v.id }}"
-                    {% if v.id == a.van_id %}selected{% endif %}>
-                    {{ v.plate }} - {{ v.model }}
-                </option>
-            {% endfor %}
-        </select>
-        <button type="submit">Salva modifica</button>
-    </form>
-</td>
+    {% set assigned_ids = daily_assignments | map(attribute='van_id') | list %}
+
+    {% for v in vans %}
+        {% if v.id == a.van_id or v.id not in assigned_ids %}
+            <option value="{{ v.id }}"
+                {% if v.id == a.van_id %}selected{% endif %}>
+                {{ v.plate }} - {{ v.model }}
+            </option>
+        {% endif %}
+    {% endfor %}
+</select>
                         </tr>
                         {% endfor %}
                     </tbody>
