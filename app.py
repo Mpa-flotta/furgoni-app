@@ -930,111 +930,59 @@ def import_daily_assignments():
         flash("Nessuna assegnazione valida nel file.", "error")
         return redirect(url_for("dashboard"))
 
-    if assignment_date < now_dt().date():
+    today = now_dt().date()
+
+    if assignment_date < today:
         flash("Non puoi modificare una giornata passata.", "error")
         return redirect(url_for("dashboard"))
 
-    db = get_db()
+    db = None
     errors = []
-    valid_assignments = []
-    used_drivers = set()
-    used_vans = set()
-
     added = 0
     updated = 0
     unchanged = 0
 
     try:
+        db = get_db()
+
         with db.cursor() as cur:
 
             cur.execute(
-                """
-                SELECT pg_advisory_xact_lock(%s, %s)
-                """,
+                "SELECT pg_advisory_xact_lock(%s, %s)",
                 (appalto_id, assignment_date.toordinal()),
             )
 
-            for plate, driver_ref in rows:
+            cur.execute(
+                """
+                SELECT id, UPPER(TRIM(excel_ref)) AS excel_ref
+                FROM drivers
+                WHERE appalto_id = %s
+                ORDER BY id
+                FOR UPDATE
+                """,
+                (appalto_id,),
+            )
 
-                cur.execute(
-                    """
-                    SELECT id FROM drivers
-                    WHERE appalto_id = %s
-                    AND UPPER(TRIM(excel_ref)) = %s
-                    """,
-                    (appalto_id, driver_ref),
-                )
+            drivers_map = {}
 
-                matched_drivers = cur.fetchall()
+            for driver in cur.fetchall():
+                ref = driver["excel_ref"]
 
-                cur.execute(
-                    """
-                    SELECT id FROM vans
-                    WHERE appalto_id = %s
-                    AND UPPER(TRIM(plate)) = %s
-                    """,
-                    (appalto_id, plate),
-                )
-
-                matched_vans = cur.fetchall()
-
-                if len(matched_drivers) != 1:
-                    errors.append(
-                        f"Autista non riconosciuto o ambiguo: {driver_ref}"
+                if ref:
+                    drivers_map.setdefault(ref, []).append(
+                        driver["id"]
                     )
-
-                if len(matched_vans) != 1:
-                    errors.append(
-                        f"Targa non riconosciuta o ambigua: {plate}"
-                    )
-
-                if len(matched_drivers) != 1 or len(matched_vans) != 1:
-                    continue
-
-                driver_id = matched_drivers[0]["id"]
-                van_id = matched_vans[0]["id"]
-
-                if driver_id in used_drivers:
-                    errors.append(
-                        f"Autista duplicato: {driver_ref}"
-                    )
-                    continue
-
-                if van_id in used_vans:
-                    errors.append(
-                        f"Furgone duplicato: {plate}"
-                    )
-                    continue
-
-                used_drivers.add(driver_id)
-                used_vans.add(van_id)
-
-                valid_assignments.append(
-                    (driver_id, van_id, driver_ref, plate)
-                )
-
-            if errors:
-                db.rollback()
-
-                flash(
-                    "Importazione annullata. Nessuna modifica effettuata.",
-                    "error",
-                )
-
-                for error in errors:
-                    flash(error, "error")
-
-                return redirect(url_for("dashboard"))
 
             cur.execute(
                 """
                 SELECT id, driver_id, van_id
                 FROM daily_van_assignments
-                WHERE assignment_date = %s
-                AND appalto_id = %s
+                WHERE appalto_id = %s
+                AND assignment_date = %s
+                ORDER BY id
                 FOR UPDATE
                 """,
-                (assignment_date, appalto_id),
+                (appalto_id, assignment_date),
             )
 
             existing = {
@@ -1042,134 +990,237 @@ def import_daily_assignments():
                 for row in cur.fetchall()
             }
 
-            final_assignments = {
-                driver_id: row["van_id"]
-                for driver_id, row in existing.items()
-            }
+            cur.execute(
+                """
+                SELECT id, UPPER(TRIM(plate)) AS plate, status
+                FROM vans
+                WHERE appalto_id = %s
+                ORDER BY id
+                FOR UPDATE
+                """,
+                (appalto_id,),
+            )
 
-            changes = []
+            vans_map = {}
 
-            for driver_id, van_id, driver_ref, plate in valid_assignments:
+            for van in cur.fetchall():
+                vans_map.setdefault(
+                    van["plate"], []
+                ).append(van)
 
+            active_by_driver = {}
+            active_by_van = {}
+
+            if assignment_date == today:
+
+                cur.execute(
+                    """
+                    SELECT driver_id, van_id
+                    FROM assignments
+                    WHERE appalto_id = %s
+                    AND status IN (
+                        'Assegnato',
+                        'Preso in carico'
+                    )
+                    """,
+                    (appalto_id,),
+                )
+
+                for item in cur.fetchall():
+
+                    active_by_driver.setdefault(
+                        item["driver_id"], set()
+                    ).add(item["van_id"])
+
+                    active_by_van.setdefault(
+                        item["van_id"], set()
+                    ).add(item["driver_id"])
+
+            driver_counts = {}
+            van_counts = {}
+            candidates = []
+
+            for plate, driver_ref in rows:
+
+                matched_drivers = drivers_map.get(
+                    driver_ref, []
+                )
+
+                matched_vans = vans_map.get(plate, [])
+
+                if len(matched_drivers) != 1:
+                    errors.append(
+                        f"{driver_ref}: autista non riconosciuto o ambiguo."
+                    )
+                    continue
+
+                if len(matched_vans) != 1:
+                    errors.append(
+                        f"{plate}: targa non riconosciuta o ambigua."
+                    )
+                    continue
+
+                driver_id = matched_drivers[0]
+                van = matched_vans[0]
+                van_id = van["id"]
+
+                driver_counts[driver_id] = (
+                    driver_counts.get(driver_id, 0) + 1
+                )
+
+                van_counts[van_id] = (
+                    van_counts.get(van_id, 0) + 1
+                )
+
+                candidates.append(
+                    (driver_id, van, driver_ref, plate)
+                )
+
+            changes = {}
+
+            for driver_id, van, driver_ref, plate in candidates:
+
+                van_id = van["id"]
                 old = existing.get(driver_id)
+
+                if driver_counts[driver_id] > 1:
+                    errors.append(
+                        f"{driver_ref}: autista duplicato nel file."
+                    )
+                    continue
+
+                if van_counts[van_id] > 1:
+                    errors.append(
+                        f"{plate}: furgone duplicato nel file."
+                    )
+                    continue
 
                 if old and old["van_id"] == van_id:
                     unchanged += 1
                     continue
 
-                if assignment_date == now_dt().date():
+                if assignment_date == today:
 
-                    cur.execute(
-                        """
-                        SELECT id FROM drivers
-                        WHERE id = %s
-                        FOR UPDATE
-                        """,
-                        (driver_id,),
+                    active_vans = active_by_driver.get(
+                        driver_id, set()
                     )
 
-                    cur.execute(
-                        """
-                        SELECT van_id
-                        FROM assignments
-                        WHERE driver_id = %s
-                        AND appalto_id = %s
-                        AND status NOT IN (
-                            'Riconsegnato',
-                            'Scaduto non riconsegnato'
-                        )
-                        """,
-                        (driver_id, appalto_id),
+                    active_drivers = active_by_van.get(
+                        van_id, set()
                     )
 
-                    active = cur.fetchall()
-
-                    if any(
-                        item["van_id"] != van_id
-                        for item in active
-                    ):
+                    if active_vans - {van_id}:
                         errors.append(
-                            f"{driver_ref}: presa in carico attiva "
-                            "su un altro furgone."
+                            f"{driver_ref}: pratica attiva su un altro furgone."
                         )
                         continue
 
-                    cur.execute(
-                        """
-                        SELECT status FROM vans
-                        WHERE id = %s
-                        AND appalto_id = %s
-                        FOR UPDATE
-                        """,
-                        (van_id, appalto_id),
-                    )
+                    if active_drivers - {driver_id}:
+                        errors.append(
+                            f"{plate}: furgone in uso da un altro autista."
+                        )
+                        continue
 
-                    van = cur.fetchone()
-
-                    own_active = any(
-                        item["van_id"] == van_id
-                        for item in active
-                    )
-
-                    if not van or (
+                    if (
                         van["status"] != "Disponibile"
-                        and not own_active
+                        and van_id not in active_vans
                     ):
                         errors.append(
                             f"{plate}: furgone non disponibile."
                         )
                         continue
 
-                final_assignments[driver_id] = van_id
-
-                changes.append(
-                    (driver_id, van_id, old)
+                changes[driver_id] = (
+                    van_id, driver_ref, plate
                 )
 
-            final_vans = set()
+            while True:
 
-            for driver_id, van_id in final_assignments.items():
+                final_assignments = {
+                    driver_id: row["van_id"]
+                    for driver_id, row in existing.items()
+                }
 
-                if van_id in final_vans:
+                for driver_id, change in changes.items():
+                    final_assignments[driver_id] = change[0]
+
+                owners = {}
+
+                for driver_id, van_id in final_assignments.items():
+                    owners.setdefault(
+                        van_id, []
+                    ).append(driver_id)
+
+                rejected = set()
+
+                for van_id, driver_ids in owners.items():
+
+                    if len(driver_ids) > 1:
+
+                        for driver_id in driver_ids:
+
+                            if driver_id in changes:
+                                rejected.add(driver_id)
+
+                if not rejected:
+                    break
+
+                for driver_id in rejected:
+
+                    van_id, driver_ref, plate = changes.pop(
+                        driver_id
+                    )
+
                     errors.append(
-                        f"Conflitto: furgone ID {van_id} "
-                        "assegnato a piu autisti."
+                        f"{driver_ref} - {plate}: "
+                        "furgone gia riservato a un altro autista."
                     )
 
-                final_vans.add(van_id)
+            old_ids = [
+                existing[driver_id]["id"]
+                for driver_id in changes
+                if driver_id in existing
+            ]
 
-            if errors:
-                db.rollback()
-
-                flash(
-                    "Importazione annullata. "
-                    "Le assegnazioni precedenti sono rimaste invariate.",
-                    "error",
-                )
-
-                for error in errors:
-                    flash(error, "error")
-
-                return redirect(url_for(
-                    "dashboard",
-                    filter_date=assignment_date.isoformat(),
-                ))
-
-            for driver_id, van_id, old in changes:
-
-                if old:
-                    cur.execute(
-                        """
-                        DELETE FROM daily_van_assignments
-                        WHERE id = %s
-                        AND appalto_id = %s
-                        """,
-                        (old["id"], appalto_id),
-                    )
-
-            for driver_id, van_id, old in changes:
+            if old_ids:
 
                 cur.execute(
+                    """
+                    DELETE FROM daily_van_assignments
+                    WHERE appalto_id = %s
+                    AND assignment_date = %s
+                    AND id = ANY(%s)
+                    """,
+                    (
+                        appalto_id,
+                        assignment_date,
+                        old_ids,
+                    ),
+                )
+
+            new_rows = []
+
+            for driver_id, change in changes.items():
+
+                van_id = change[0]
+
+                new_rows.append(
+                    (
+                        assignment_date,
+                        driver_id,
+                        van_id,
+                        appalto_id,
+                    )
+                )
+
+                if driver_id in existing:
+                    updated += 1
+                else:
+                    added += 1
+
+            if new_rows:
+
+                cur.executemany(
                     """
                     INSERT INTO daily_van_assignments (
                         assignment_date,
@@ -1179,30 +1230,28 @@ def import_daily_assignments():
                     )
                     VALUES (%s, %s, %s, %s)
                     """,
-                    (
-                        assignment_date,
-                        driver_id,
-                        van_id,
-                        appalto_id,
-                    ),
+                    new_rows,
                 )
 
-                if old:
-                    updated += 1
-                else:
-                    added += 1
+            total = len(final_assignments)
 
         db.commit()
 
     except Exception:
-        db.rollback()
+
+        if db is not None:
+            try:
+                db.rollback()
+            except Exception:
+                pass
 
         app.logger.exception(
-            "Errore aggiornamento assegnazioni giornaliere"
+            "Errore importazione assegnazioni Excel"
         )
 
         flash(
-            "Errore durante il salvataggio. Importazione annullata.",
+            "Importazione non riuscita. "
+            "Controllare la connessione al database e riprovare.",
             "error",
         )
 
@@ -1213,9 +1262,13 @@ def import_daily_assignments():
         f"Nuove: {added} - "
         f"Aggiornate: {updated} - "
         f"Invariate: {unchanged} - "
-        f"Totale: {len(final_assignments)}",
+        f"Segnalazioni: {len(errors)} - "
+        f"Totale assegnazioni: {total}",
         "success",
     )
+
+    for error in errors:
+        flash(error, "error")
 
     return redirect(url_for(
         "dashboard",
@@ -1325,6 +1378,7 @@ def edit_daily_assignment(assignment_id):
         app.logger.exception("Errore modifica assegnazione")
         flash("Modifica non riuscita.", "error")
         return redirect(url_for("dashboard"))
+        
         
 @app.post("/drivers/create")
 @admin_required
