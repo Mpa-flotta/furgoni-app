@@ -264,6 +264,7 @@ def admin_required(view_func):
     return wrapped_view
 
 
+
 def release_stale_vans(appalto_id: int | None) -> None:
     if not appalto_id:
         return
@@ -272,17 +273,6 @@ def release_stale_vans(appalto_id: int | None) -> None:
     stale_cutoff = today_start_iso()
 
     with db.cursor() as cur:
-        cur.execute(
-            """
-            SELECT DISTINCT van_id
-            FROM assignments
-            WHERE appalto_id = %s
-              AND status IN ('Assegnato', 'Preso in carico')
-              AND created_at < %s
-            """,
-            (appalto_id, stale_cutoff),
-        )
-        stale_vans = [row["van_id"] for row in cur.fetchall()]
 
         cur.execute(
             """
@@ -295,18 +285,44 @@ def release_stale_vans(appalto_id: int | None) -> None:
             (appalto_id, stale_cutoff),
         )
 
-        if stale_vans:
+        cur.execute(
+            """
+            SELECT id
+            FROM vans
+            WHERE appalto_id = %s
+              AND status IN ('In uso', 'Assegnato')
+            ORDER BY id
+            FOR UPDATE
+            """,
+            (appalto_id,),
+        )
+
+        locked_ids = [row["id"] for row in cur.fetchall()]
+
+        if locked_ids:
             cur.execute(
                 """
-                UPDATE vans
+                UPDATE vans AS v
                 SET status = 'Disponibile'
-                WHERE appalto_id = %s
-                  AND id = ANY(%s)
+                WHERE v.appalto_id = %s
+                  AND v.id = ANY(%s)
+                  AND v.status IN ('In uso', 'Assegnato')
+                  AND NOT EXISTS (
+                      SELECT 1
+                      FROM assignments AS a
+                      WHERE a.van_id = v.id
+                        AND a.status IN (
+                            'Assegnato',
+                            'Preso in carico'
+                        )
+                  )
                 """,
-                (appalto_id, stale_vans),
+                (appalto_id, locked_ids),
             )
 
     db.commit()
+
+
 
 
 # =========================
@@ -1807,6 +1823,7 @@ def delete_van(van_id: int):
     return redirect(url_for("dashboard"))
 
 
+
 @app.post("/vans/release/<int:van_id>")
 @admin_required
 def release_van(van_id: int):
@@ -1817,34 +1834,76 @@ def release_van(van_id: int):
         with db.cursor() as cur:
             cur.execute(
                 """
-                UPDATE assignments
-                SET status = 'Chiuso manualmente',
-                    return_at = COALESCE(return_at, %s),
-                    return_signature = COALESCE(return_signature, 'CHIUSURA ADMIN')
-                WHERE appalto_id = %s
-                  AND van_id = %s
-                  AND status IN ('Assegnato', 'Preso in carico')
+                SELECT id, status
+                FROM vans
+                WHERE id = %s
+                AND appalto_id = %s
+                FOR UPDATE
                 """,
-                (now_iso(), appalto_id, van_id),
+                (van_id, appalto_id),
             )
+
+            van = cur.fetchone()
+
+            if not van:
+                raise ValueError("Furgone non trovato.")
+
+            cur.execute(
+                """
+                SELECT id
+                FROM assignments
+                WHERE van_id = %s
+                AND status IN (
+                    'Assegnato',
+                    'Preso in carico'
+                )
+                LIMIT 1
+                """,
+                (van_id,),
+            )
+
+            if cur.fetchone():
+                raise ValueError(
+                    "Impossibile sbloccare: "
+                    "esiste una pratica attiva."
+                )
+
+            if van["status"] not in (
+                "In uso", "Assegnato", "Disponibile"
+            ):
+                raise ValueError(
+                    "Stato del furgone non compatibile."
+                )
 
             cur.execute(
                 """
                 UPDATE vans
                 SET status = 'Disponibile'
                 WHERE id = %s
-                  AND appalto_id = %s
+                AND appalto_id = %s
                 """,
                 (van_id, appalto_id),
             )
 
         db.commit()
-        flash("Furgone reso disponibile correttamente.", "success")
+
+        flash(
+            "Furgone sbloccato correttamente.",
+            "success",
+        )
+
+    except ValueError as e:
+        db.rollback()
+        flash(str(e), "error")
+
     except Exception:
         db.rollback()
+        app.logger.exception("Errore sblocco furgone")
         flash("Errore nello sblocco del furgone.", "error")
 
     return redirect(url_for("dashboard"))
+
+
 
 # =========================
 # DRIVER ROUTES
