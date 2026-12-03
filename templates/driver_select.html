@@ -1,78 +1,478 @@
 {% extends 'base.html' %}
 {% block content %}
 
-<div class="card">
-    <h1>Accesso Autista</h1>
-    <p class="muted">Inserisci il tuo PIN per vedere i furgoni disponibili del tuo appalto.</p>
+<style>
+    .driver-app {
+        max-width: 480px;
+        margin: 0 auto;
+    }
 
-    <form method="post">
-        <input type="hidden" name="action" value="login">
-        <input type="password" name="pin" placeholder="Inserisci PIN" required>
-        <button type="submit">Accedi</button>
-    </form>
-</div>
+    .driver-header {
+        background: #142b49;
+        color: white;
+        padding: 28px 20px;
+        border-radius: 20px;
+        text-align: center;
+        margin-bottom: 20px;
+    }
 
+    .driver-logo {
+        width: 100px;
+        max-height: 85px;
+        object-fit: contain;
+        background: white;
+        padding: 10px;
+        border-radius: 14px;
+        margin-bottom: 12px;
+    }
 
-{% if driver %}
-<div class="card">
-    <h2>Cambia PIN autista</h2>
+    .driver-header h1 {
+        color: white;
+        font-size: 25px;
+        margin: 0;
+    }
 
-    <form method="post" action="{{ url_for('driver_change_pin') }}">
-        <label>PIN attuale</label>
-        <input type="text" name="current_pin" required>
+    .driver-header p {
+        color: #cbd5e1;
+        font-size: 12px;
+        letter-spacing: 1.5px;
+        margin: 6px 0 0;
+    }
 
-        <label>Nuovo PIN</label>
-        <input type="text" name="new_pin" minlength="4" required>
+    .driver-welcome {
+        background: #142b49;
+        color: white;
+        border-radius: 18px;
+        padding: 22px;
+        margin-bottom: 18px;
+    }
 
-        <label>Conferma nuovo PIN</label>
-        <input type="text" name="confirm_pin" minlength="4" required>
+    .driver-welcome h2 {
+        color: white;
+        margin: 8px 0 0;
+        font-size: 25px;
+    }
 
-        <button type="submit">Aggiorna PIN</button>
-    </form>
-</div>
+    .driver-welcome p {
+        color: #cbd5e1;
+        margin: 0;
+        font-size: 14px;
+    }
 
-<div class="card">
-    <h2>Benvenuto {{ driver.full_name }}</h2>
+    .pin-input {
+        text-align: center;
+        font-size: 24px;
+        letter-spacing: 8px;
+        min-height: 64px;
+        font-weight: bold;
+    }
 
-    <h3>Scegli il furgone</h3>
-    <form method="post">
-        <input type="hidden" name="action" value="select_van">
-        <input type="hidden" name="pin" value="{{ driver.pin }}">
+    .pin-input::placeholder {
+        font-size: 16px;
+        letter-spacing: 1px;
+        font-weight: normal;
+    }
 
-        <select name="van_id" required>
-            <option value="">Seleziona targa</option>
-            {% for v in available_vans %}
-                <option value="{{ v.id }}">{{ v.plate }} - {{ v.model }}</option>
-            {% endfor %}
-        </select>
+    .driver-login-btn {
+        background: #142b49;
+        min-height: 56px;
+    }
 
-        <button type="submit">Prendi in carico</button>
-    </form>
-</div>
+    .vehicle-box {
+        background: #f1f5f9;
+        border: 1px solid #dce3ec;
+        border-radius: 16px;
+        padding: 22px;
+        text-align: center;
+        margin-bottom: 15px;
+    }
 
-<div class="card">
-    <h3>Mezzi già assegnati a te</h3>
+    .vehicle-icon {
+        font-size: 38px;
+        margin-bottom: 8px;
+    }
 
-    {% if assignments %}
-        <table border="1" cellpadding="10">
-            <tr>
-                <th>Furgone</th>
-                <th>Stato</th>
-                <th>Apri</th>
-            </tr>
+    .vehicle-plate {
+        display: inline-block;
+        background: white;
+        border: 2px solid #142b49;
+        border-left: 9px solid #2563eb;
+        border-right: 9px solid #2563eb;
+        border-radius: 7px;
+        padding: 8px 18px;
+        font-size: 28px;
+        font-weight: 800;
+        letter-spacing: 2px;
+        color: #142b49;
+    }
+
+    .vehicle-model {
+        color: #64748b;
+        margin: 10px 0;
+        font-size: 16px;
+    }
+
+    .vehicle-ready {
+        color: #15803d;
+        font-size: 14px;
+        font-weight: bold;
+    }
+
+    .practice-card {
+        border: 1px solid #dce3ec;
+        background: #f8fafc;
+        border-radius: 14px;
+        padding: 18px;
+        margin-bottom: 12px;
+    }
+
+    .practice-plate {
+        font-size: 24px;
+        font-weight: 800;
+        color: #142b49;
+    }
+
+    .practice-status {
+        display: inline-block;
+        padding: 6px 12px;
+        border-radius: 20px;
+        background: #e2e8f0;
+        color: #334155;
+        font-size: 13px;
+        font-weight: bold;
+        margin-top: 10px;
+    }
+
+    .practice-status.active {
+        background: #dcfce7;
+        color: #166534;
+    }
+
+    .practice-status.assigned {
+        background: #dbeafe;
+        color: #1e40af;
+    }
+
+    .practice-link {
+        display: block;
+        background: #142b49;
+        color: white;
+        text-decoration: none;
+        text-align: center;
+        border-radius: 12px;
+        padding: 16px;
+        margin-top: 15px;
+        font-weight: bold;
+    }
+
+    .practice-link.return {
+        background: #ea580c;
+    }
+
+    .practice-link.pickup {
+        background: #15803d;
+    }
+
+    .driver-footer {
+        text-align: center;
+        color: #64748b;
+        font-size: 12px;
+        padding: 16px 0;
+    }
+
+    .empty-message {
+        background: #f1f5f9;
+        padding: 18px;
+        border-radius: 12px;
+        text-align: center;
+        color: #64748b;
+        font-size: 14px;
+    }
+
+    .driver-pin-settings {
+        margin: 0;
+    }
+
+    .driver-pin-settings summary {
+        background: #f1f5f9;
+    }
+</style>
+
+<div class="driver-app">
+
+    {% if not driver %}
+
+    <div class="driver-header">
+        <img class="driver-logo"
+             src="{{ url_for('static', filename='logo.png') }}"
+             alt="MPA">
+
+        <h1>MPA TRASPORTI</h1>
+        <p>FLEET MANAGEMENT</p>
+    </div>
+
+    <div class="card">
+        <h2 style="text-align:center;">Accesso autista</h2>
+
+        <p class="muted" style="text-align:center;">
+            Inserisci il tuo PIN personale
+            per accedere al servizio.
+        </p>
+
+        <form method="post">
+            <input type="hidden"
+                   name="action"
+                   value="login">
+
+            <input type="password"
+                   name="pin"
+                   class="pin-input"
+                   inputmode="numeric"
+                   autocomplete="current-password"
+                   placeholder="Inserisci PIN"
+                   aria-label="PIN personale"
+                   required>
+
+            <button type="submit"
+                    class="driver-login-btn">
+                ACCEDI →
+            </button>
+        </form>
+    </div>
+
+    {% else %}
+
+    <div class="driver-welcome">
+        <p>MPA | FLEET MANAGEMENT</p>
+        <h2>Benvenuto</h2>
+        <h2>{{ driver.full_name }}</h2>
+    </div>
+
+    {% if available_vans %}
+
+    <div class="card">
+
+        {% if available_vans|length == 1 %}
+
+        <h2>Il tuo furgone</h2>
+
+        {% set v = available_vans[0] %}
+
+        <div class="vehicle-box">
+            <div class="vehicle-icon">🚐</div>
+
+            <div class="vehicle-plate">
+                {{ v.plate }}
+            </div>
+
+            <div class="vehicle-model">
+                {{ v.model }}
+            </div>
+
+            <div class="vehicle-ready">
+                ✓ Disponibile
+            </div>
+        </div>
+
+        <form method="post">
+            <input type="hidden"
+                   name="action"
+                   value="select_van">
+
+            <input type="hidden"
+                   name="pin"
+                   value="{{ driver.pin }}">
+
+            <input type="hidden"
+                   name="van_id"
+                   value="{{ v.id }}">
+
+            <button type="submit"
+                    class="pickup-btn">
+                PRENDI IN CARICO
+            </button>
+        </form>
+
+        {% else %}
+
+        <h2>Scegli il furgone</h2>
+
+        <form method="post">
+            <input type="hidden"
+                   name="action"
+                   value="select_van">
+
+            <input type="hidden"
+                   name="pin"
+                   value="{{ driver.pin }}">
+
+            <label for="van_id">
+                Seleziona il mezzo
+            </label>
+
+            <select name="van_id"
+                    id="van_id"
+                    required>
+
+                <option value="">
+                    Seleziona targa
+                </option>
+
+                {% for v in available_vans %}
+
+                <option value="{{ v.id }}">
+                    {{ v.plate }} - {{ v.model }}
+                </option>
+
+                {% endfor %}
+
+            </select>
+
+            <button type="submit"
+                    class="pickup-btn">
+                PRENDI IN CARICO
+            </button>
+        </form>
+
+        {% endif %}
+
+    </div>
+
+    {% elif not assignments %}
+
+    <div class="card">
+        <h2>Disponibilità furgoni</h2>
+
+        <div class="empty-message">
+            Nessun furgone disponibile al momento.
+            Contatta il tuo responsabile.
+        </div>
+    </div>
+
+    {% endif %}
+
+    <div class="card">
+
+        <h2>📋 Le tue pratiche</h2>
+
+        {% if assignments %}
 
             {% for a in assignments %}
-            <tr>
-                <td>{{ a.plate }} - {{ a.model }}</td>
-                <td>{{ a.status }}</td>
-                <td><a href="{{ url_for('driver_portal', token=a.token) }}">Vai</a></td>
-            </tr>
+
+            <div class="practice-card">
+
+                <div class="practice-plate">
+                    {{ a.plate }}
+                </div>
+
+                <div class="muted">
+                    {{ a.model }}
+                </div>
+
+                {% if a.status == 'Preso in carico' %}
+
+                    <div class="practice-status active">
+                        ● Preso in carico
+                    </div>
+
+                    <a class="practice-link return"
+                       href="{{ url_for('driver_portal', token=a.token) }}">
+                        RICONSEGNA FURGONE
+                    </a>
+
+                {% elif a.status == 'Assegnato' %}
+
+                    <div class="practice-status assigned">
+                        ● Assegnato
+                    </div>
+
+                    <a class="practice-link pickup"
+                       href="{{ url_for('driver_portal', token=a.token) }}">
+                        COMPLETA PRESA IN CARICO
+                    </a>
+
+                {% else %}
+
+                    <div class="practice-status">
+                        {{ a.status }}
+                    </div>
+
+                    <a class="practice-link"
+                       href="{{ url_for('driver_portal', token=a.token) }}">
+                        APRI PRATICA
+                    </a>
+
+                {% endif %}
+
+            </div>
+
             {% endfor %}
-        </table>
-    {% else %}
-        <p>Nessun mezzo attualmente assegnato.</p>
+
+        {% else %}
+
+            <div class="empty-message">
+                Nessun mezzo attualmente assegnato.
+            </div>
+
+        {% endif %}
+
+    </div>
+
+    <div class="card">
+
+        <details class="driver-pin-settings">
+
+            <summary>
+                🔒 Modifica PIN personale
+            </summary>
+
+            <form method="post"
+                  action="{{ url_for('driver_change_pin') }}">
+
+                <label>PIN attuale</label>
+
+                <input type="password"
+                       name="current_pin"
+                       inputmode="numeric"
+                       autocomplete="current-password"
+                       required>
+
+                <label>Nuovo PIN</label>
+
+                <input type="password"
+                       name="new_pin"
+                       inputmode="numeric"
+                       autocomplete="new-password"
+                       minlength="4"
+                       required>
+
+                <label>Conferma nuovo PIN</label>
+
+                <input type="password"
+                       name="confirm_pin"
+                       inputmode="numeric"
+                       autocomplete="new-password"
+                       minlength="4"
+                       required>
+
+                <button type="submit">
+                    AGGIORNA PIN
+                </button>
+
+            </form>
+
+        </details>
+
+    </div>
+
     {% endif %}
+
+    <div class="driver-footer">
+        MPA S.R.L. · Gestione digitale flotta
+        <br>
+        Sistema aziendale
+    </div>
+
 </div>
-{% endif %}
 
 {% endblock %}
