@@ -42,11 +42,20 @@
         <button type="submit">➕ Aggiungi autista</button>
     </form>
 
+
     {% if drivers %}
         <details>
             <summary style="cursor:pointer; font-weight:600;">
                 📋 Visualizza autisti ({{ drivers|length }})
             </summary>
+
+            <form id="bulkDrivers"
+                  method="post"
+                  action="{{ url_for('bulk_edit_drivers') }}">
+                <input type="hidden"
+                       name="filter_date"
+                       value="{{ filter_date_raw }}">
+            </form>
 
             <div style="overflow-x:auto; margin-top:15px;">
                 <table>
@@ -56,36 +65,33 @@
                             <th>Telefono</th>
                             <th>Email</th>
                             <th>PIN</th>
-                            <th>Modifica</th>
+                            <th>Riferimento Excel</th>
                             <th>Elimina</th>
                         </tr>
                     </thead>
                     <tbody>
                         {% for d in drivers %}
                         <tr>
-                            <td>{{ d.full_name }}</td>
+                            <td>
+                                <input type="text"
+                                       form="bulkDrivers"
+                                       name="name_{{ d.id }}"
+                                       value="{{ d.full_name }}"
+                                       required>
+                            </td>
+
                             <td>{{ d.phone or '-' }}</td>
                             <td>{{ d.email or '-' }}</td>
                             <td>{{ d.pin or '-' }}</td>
-                            <td>{{ d.pin or '-' }}</td>
 
-<td>
-    <form method="post"
-          action="{{ url_for('edit_driver', driver_id=d.id) }}">
-        <input type="text"
-               name="full_name"
-               value="{{ d.full_name }}"
-               required>
-        <label>Riferimento Excel</label>
-   <input type="text"
-       name="excel_ref"
-       value="{{ d.excel_ref or '' }}"
-       placeholder="Cognome presente in Excel">
-        <button type="submit">Salva modifica</button>
-    </form>
-</td>
-                            
-                            
+                            <td>
+                                <input type="text"
+                                       form="bulkDrivers"
+                                       name="ref_{{ d.id }}"
+                                       value="{{ d.excel_ref or '' }}"
+                                       placeholder="Riferimento Excel">
+                            </td>
+
                             <td>
                                 <form method="post"
                                       action="{{ url_for('delete_driver', driver_id=d.id) }}"
@@ -98,10 +104,20 @@
                     </tbody>
                 </table>
             </div>
+
+            <div style="position:sticky; bottom:0; background:white; padding:15px; border-top:1px solid #ddd;">
+                <button type="submit"
+                        form="bulkDrivers"
+                        style="width:100%; background:#2563eb; color:white; font-weight:bold;">
+                    💾 Salva modifiche autisti
+                </button>
+            </div>
+
         </details>
     {% else %}
         <p>Nessun autista registrato.</p>
     {% endif %}
+
 </div>
 
 <div class="card">
@@ -219,56 +235,76 @@
                    oninput="filterDailyAssignments()"
                    style="margin-top:15px;">
 
-            <div style="overflow-x:auto;">
-                <table id="dailyAssignmentsTable">
-                    <thead>
-                        <tr>
-                            <th>Autista</th>
-                            <th>Riferimento Excel</th>
-                            <th>Targa</th>
-                            <th>Modello</th>
-                            <th>Modifica furgone</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {% for a in daily_assignments %}
-                        <tr>
-                            <td>{{ a.driver_name }}</td>
-                            <td>{{ a.excel_ref or '-' }}</td>
-                            <td><strong>{{ a.plate }}</strong></td>
-                            <td>{{ a.model }}</td>
-                            <td>
-    <form method="post"
-          action="{{ url_for('edit_daily_assignment', assignment_id=a.id) }}">
-        <select name="van_id" required>
-    {% set assigned_ids = daily_assignments | map(attribute='van_id') | list %}
+            <form method="post"
+                  action="{{ url_for('bulk_edit_daily_assignments') }}">
 
-    {% for v in vans %}
-        {% if v.id == a.van_id or v.id not in assigned_ids %}
-            <option value="{{ v.id }}"
-                {% if v.id == a.van_id %}selected{% endif %}>
-                {{ v.plate }} - {{ v.model }}
-            </option>
-        {% endif %}
-    {% endfor %}
-</select>
+                <input type="hidden"
+                       name="filter_date"
+                       value="{{ filter_date_raw }}">
 
-<button type="submit" style="margin-top:8px;">
-    Salva modifica
-</button>
+                {% set assigned_ids = daily_assignments | map(attribute='van_id') | list %}
 
-</form>
-</td>
-</tr>
-                        {% endfor %}
-                    </tbody>
-                </table>
-            </div>
+                <div style="overflow-x:auto;">
+                    <table id="dailyAssignmentsTable">
+                        <thead>
+                            <tr>
+                                <th>Autista</th>
+                                <th>Riferimento Excel</th>
+                                <th>Targa</th>
+                                <th>Modello</th>
+                                <th>Modifica furgone</th>
+                            </tr>
+                        </thead>
+
+                        <tbody>
+                            {% for a in daily_assignments %}
+                            <tr>
+                                <td>{{ a.driver_name }}</td>
+                                <td>{{ a.excel_ref or '-' }}</td>
+                                <td><strong>{{ a.plate }}</strong></td>
+                                <td>{{ a.model }}</td>
+
+                                <td>
+                                    <select name="van_{{ a.id }}" required>
+
+                                        {% for v in vans %}
+
+                                            {% if v.id == a.van_id or (v.id not in assigned_ids and v.status == 'Disponibile') %}
+
+                                                <option value="{{ v.id }}"
+                                                    {% if v.id == a.van_id %}selected{% endif %}>
+                                                    {{ v.plate }} - {{ v.model }}
+                                                </option>
+
+                                            {% endif %}
+
+                                        {% endfor %}
+
+                                    </select>
+                                </td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+
+                <div style="position:sticky; bottom:0; background:white; padding:15px; border-top:1px solid #ddd;">
+
+                    <button type="submit"
+                            style="width:100%; background:#2563eb; color:white; font-weight:bold;">
+                        💾 Salva modifiche assegnazioni
+                    </button>
+
+                </div>
+
+            </form>
+
         </details>
 
     {% else %}
         <p>Nessuna assegnazione presente per questa data.</p>
     {% endif %}
+
 </div>
 
 <script>
