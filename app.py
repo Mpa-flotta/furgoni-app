@@ -1379,7 +1379,261 @@ def edit_daily_assignment(assignment_id):
         flash("Modifica non riuscita.", "error")
         return redirect(url_for("dashboard"))
         
-        
+ 
+@app.post("/drivers/bulk-edit")
+@admin_required
+def bulk_edit_drivers():
+    db = get_db()
+    scope = current_appalto_id()
+
+    try:
+        with db.cursor() as cur:
+            cur.execute(
+                """
+                SELECT id, full_name, excel_ref
+                FROM drivers
+                WHERE appalto_id = %s
+                ORDER BY id
+                FOR UPDATE
+                """,
+                (scope,),
+            )
+
+            rows = {r["id"]: r for r in cur.fetchall()}
+            changes = []
+
+            for key in request.form:
+                if not key.startswith("name_"):
+                    continue
+
+                i = int(key[5:])
+                r = rows.get(i)
+
+                if not r:
+                    raise ValueError("Autista non trovato.")
+
+                name = request.form[key].strip()
+                ref = request.form.get(
+                    f"ref_{i}", ""
+                ).strip().upper() or None
+
+                if not name:
+                    raise ValueError("Nome obbligatorio.")
+
+                old_ref = (
+                    str(r["excel_ref"] or "").strip().upper()
+                    or None
+                )
+
+                if name != r["full_name"] or ref != old_ref:
+                    changes.append((name, ref, i, scope))
+                    r["excel_ref"] = ref
+
+            refs = [
+                str(r["excel_ref"]).strip().upper()
+                for r in rows.values()
+                if r["excel_ref"]
+            ]
+
+            if len(refs) != len(set(refs)):
+                raise ValueError("Riferimenti Excel duplicati.")
+
+            if changes:
+                cur.executemany(
+                    """
+                    UPDATE drivers
+                    SET full_name = %s, excel_ref = %s
+                    WHERE id = %s AND appalto_id = %s
+                    """,
+                    changes,
+                )
+
+        db.commit()
+
+        flash(
+            f"Autisti aggiornati: {len(changes)}",
+            "success",
+        )
+
+    except ValueError as e:
+        db.rollback()
+        flash(str(e), "error")
+
+    except Exception:
+        db.rollback()
+        app.logger.exception("Salvataggio autisti")
+        flash("Salvataggio annullato.", "error")
+
+    return redirect(url_for(
+        "dashboard",
+        filter_date=request.form.get("filter_date", ""),
+    ))
+
+
+@app.post("/daily-assignments/bulk-edit")
+@admin_required
+def bulk_edit_daily_assignments():
+    db = get_db()
+    scope = current_appalto_id()
+    date_raw = request.form.get("filter_date", "")
+
+    try:
+        day = datetime.strptime(
+            date_raw, "%Y-%m-%d"
+        ).date()
+
+        today = now_dt().date()
+
+        if day < today:
+            raise ValueError(
+                "Non puoi modificare una giornata passata."
+            )
+
+        with db.cursor() as cur:
+            cur.execute(
+                "SELECT pg_advisory_xact_lock(%s, %s)",
+                (scope, day.toordinal()),
+            )
+
+            cur.execute(
+                """
+                SELECT id FROM drivers
+                WHERE appalto_id = %s
+                ORDER BY id
+                FOR UPDATE
+                """,
+                (scope,),
+            )
+
+            cur.fetchall()
+
+            cur.execute(
+                """
+                SELECT id, driver_id, van_id
+                FROM daily_van_assignments
+                WHERE appalto_id = %s
+                AND assignment_date = %s
+                ORDER BY id
+                FOR UPDATE
+                """,
+                (scope, day),
+            )
+
+            rows = {
+                r["id"]: r for r in cur.fetchall()
+            }
+
+            cur.execute(
+                """
+                SELECT id, status FROM vans
+                WHERE appalto_id = %s
+                ORDER BY id
+                FOR UPDATE
+                """,
+                (scope,),
+            )
+
+            vans = {
+                r["id"]: r for r in cur.fetchall()
+            }
+
+            active = []
+
+            if day == today:
+                cur.execute(
+                    """
+                    SELECT driver_id, van_id
+                    FROM assignments
+                    WHERE appalto_id = %s
+                    AND status IN (
+                        'Assegnato',
+                        'Preso in carico'
+                    )
+                    """,
+                    (scope,),
+                )
+
+                active = cur.fetchall()
+
+            reserved = {
+                r["van_id"]: i
+                for i, r in rows.items()
+            }
+
+            changes = []
+            targets = set()
+
+            for key in request.form:
+                if not key.startswith("van_"):
+                    continue
+
+                i = int(key[4:])
+                v = int(request.form[key])
+                r = rows.get(i)
+
+                if not r or v not in vans:
+                    raise ValueError(
+                        "Assegnazione non valida. "
+                        "Aggiorna la pagina."
+                    )
+
+                if v == r["van_id"]:
+                    continue
+
+                if v in reserved or v in targets:
+                    raise ValueError(
+                        "Furgone gia riservato "
+                        "o selezionato due volte."
+                    )
+
+                if day == today and (
+                    vans[v]["status"] != "Disponibile"
+                    or any(
+                        x["driver_id"] == r["driver_id"]
+                        or x["van_id"] == v
+                        for x in active
+                    )
+                ):
+                    raise ValueError(
+                        "Pratica attiva o "
+                        "furgone non disponibile."
+                    )
+
+                targets.add(v)
+                changes.append((v, i, scope))
+
+            if changes:
+                cur.executemany(
+                    """
+                    UPDATE daily_van_assignments
+                    SET van_id = %s
+                    WHERE id = %s AND appalto_id = %s
+                    """,
+                    changes,
+                )
+
+        db.commit()
+
+        flash(
+            f"Assegnazioni aggiornate: {len(changes)}",
+            "success",
+        )
+
+    except ValueError as e:
+        db.rollback()
+        flash(str(e), "error")
+
+    except Exception:
+        db.rollback()
+        app.logger.exception("Salvataggio assegnazioni")
+        flash("Salvataggio annullato.", "error")
+
+    return redirect(url_for(
+        "dashboard",
+        filter_date=date_raw,
+    ))
+
+       
 @app.post("/drivers/create")
 @admin_required
 def create_driver():
