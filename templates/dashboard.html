@@ -153,7 +153,25 @@
                             <td>{{ v.plate }}</td>
                             <td>{{ v.model }}</td>
                             <td>{{ v.current_km or 0 }}</td>
-                            <td>{{ v.status }}</td>
+                            
+<td>
+    {{ v.status }}
+
+    {% if v.status in ['In uso', 'Assegnato'] %}
+        <form method="post"
+              action="{{ url_for('release_van', van_id=v.id) }}"
+              style="margin-top:5px;"
+              onsubmit="return confirm('Vuoi sbloccare questo furgone?');">
+
+            <button type="submit"
+                    style="background:#2563eb; color:white;">
+                🔓 Sblocca
+            </button>
+
+        </form>
+    {% endif %}
+</td>
+
                             <td>
                                 <form method="post"
                                       action="{{ url_for('delete_van', van_id=v.id) }}"
