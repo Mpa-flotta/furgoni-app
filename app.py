@@ -1664,18 +1664,51 @@ def create_driver():
         return redirect(url_for("dashboard"))
 
     db = get_db()
-    with db.cursor() as cur:
-        cur.execute(
-            """
-            INSERT INTO drivers (full_name, phone, email, pin, appalto_id)
-            VALUES (%s, %s, %s, %s, %s)
-            """,
-            (full_name, phone, email, pin, appalto_id),
-        )
 
-    db.commit()
+    try:
+        with db.cursor() as cur:
+            cur.execute(
+                "SELECT pg_advisory_xact_lock(726401)"
+            )
 
-    flash("Autista creato correttamente.", "success")
+            cur.execute(
+                """
+                SELECT id FROM drivers
+                WHERE TRIM(pin) = %s
+                LIMIT 1
+                """,
+                (pin,),
+            )
+
+            if cur.fetchone():
+                db.rollback()
+                flash(
+                    "PIN gia in uso. Scegli un altro PIN.",
+                    "error",
+                )
+                return redirect(url_for("dashboard"))
+
+            cur.execute(
+                """
+                INSERT INTO drivers
+                (full_name, phone, email, pin, appalto_id)
+                VALUES (%s, %s, %s, %s, %s)
+                """,
+                (full_name, phone, email, pin, appalto_id),
+            )
+
+        db.commit()
+        flash("Autista creato correttamente.", "success")
+
+    except psycopg.errors.UniqueViolation:
+        db.rollback()
+        flash("PIN gia in uso.", "error")
+
+    except Exception:
+        db.rollback()
+        app.logger.exception("Errore creazione autista")
+        flash("Errore durante la creazione dell'autista.", "error")
+
     return redirect(url_for("dashboard"))
     
 @app.post("/drivers/<int:driver_id>/edit")
