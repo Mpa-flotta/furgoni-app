@@ -351,6 +351,62 @@
 
     {% endif %}
 
+    
+    {% if daily_assignment and alternative_vans and not assignments %}
+
+    <div class="card">
+
+        <details>
+
+            <summary style="font-weight:bold; color:#142b49;">
+                🚐 Utilizza un altro furgone
+            </summary>
+
+            <form method="post" style="margin-top:15px;">
+
+                <input type="hidden"
+                       name="action"
+                       value="select_alternative_van">
+
+                <input type="hidden"
+                       name="pin"
+                       value="{{ driver.pin }}">
+
+                <label for="alternative_van_id">
+                    Seleziona un furgone disponibile
+                </label>
+
+                <select name="van_id"
+                        id="alternative_van_id"
+                        required>
+
+                    <option value="">
+                        Seleziona targa
+                    </option>
+
+                    {% for v in alternative_vans %}
+
+                    <option value="{{ v.id }}">
+                        {{ v.plate }} - {{ v.model }}
+                    </option>
+
+                    {% endfor %}
+
+                </select>
+
+                <button type="submit"
+                        style="background:#ea580c; color:white;">
+                    PRENDI IN CARICO FURGONE ALTERNATIVO
+                </button>
+
+            </form>
+
+        </details>
+
+    </div>
+
+    {% endif %}
+
     <div class="card">
 
         <h2>📋 Le tue pratiche</h2>
@@ -433,7 +489,7 @@
 
                 <input type="password"
                        name="current_pin"
-                       inputmode="numeric"
+                       inputmode="text"
                        autocomplete="current-password"
                        required>
 
@@ -441,7 +497,7 @@
 
                 <input type="password"
                        name="new_pin"
-                       inputmode="numeric"
+                       inputmode="text"
                        autocomplete="new-password"
                        minlength="4"
                        required>
@@ -450,7 +506,7 @@
 
                 <input type="password"
                        name="confirm_pin"
-                       inputmode="numeric"
+                       inputmode="text"
                        autocomplete="new-password"
                        minlength="4"
                        required>
